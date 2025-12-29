@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>1-to-1 Secure Chat</title>
+    <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-database-compat.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tweetnacl@1.0.3/nacl.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tweetnacl-util@0.15.1/nacl-util.min.js"></script>
+    <style>
+        body { font-family: Arial; margin: 30px; }
+        #chatBox { width: 100%; height: 300px; margin-bottom: 10px; }
+        #messageInput { width: 80%; }
+        button { padding: 5px 10px; }
+    </style>
+</head>
+<body>
+<h2>1-to-1 Secure Chat</h2>
+
+<div>
+    <div id="loginDiv">
+        <input type="text" id="username" placeholder="Enter your name">
+        <button onclick="login()">Login</button>
+    </div>
+
+    <div id="chatDiv" style="display:none;">
+        <p>Your Public ID: <span id="myId"></span></p>
+        <input type="text" id="partnerId" placeholder="Enter partner Public ID">
+        <button onclick="connectPartner()">Connect</button>
+        <br><br>
+        <textarea id="chatBox" readonly></textarea><br>
+        <input type="text" id="messageInput" placeholder="Type message">
+        <button onclick="sendMessage()">Send</button>
+    </div>
+</div>
+
+<script>
+    // -------- Firebase Config --------
+    const firebaseConfig = {
+    apiKey: "AIzaSyAbCj12bi0okTOs_Goi-HikR7bWwtYvvBs",
+    authDomain: "fast-chat-app-5b4f0.firebaseapp.com",
+    projectId: "fast-chat-app-5b4f0",
+    storageBucket: "fast-chat-app-5b4f0.firebasestorage.app",
+    messagingSenderId: "1094615740322",
+    appId: "1:1094615740322:web:6b882419efefb1dd5a8cfb"
+  };
+
+    // Initialize Firebase
+    const app = firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    // -------- User Keys & IDs --------
+    let username = "";
+    let myId = "";
+    let partnerId = "";
+    const keyPair = nacl.box.keyPair();
+    const privateKey = keyPair.secretKey;
+    const publicKey = keyPair.publicKey;
+
+    function login() {
+        username = document.getElementById("username").value.trim();
+        if(!username) { alert("Enter name"); return; }
+        myId = "USER-" + Math.floor(Math.random()*1000000);
+        document.getElementById("myId").innerText = myId;
+        document.getElementById("loginDiv").style.display = "none";
+        document.getElementById("chatDiv").style.display = "block";
+
+        // Save public key in DB
+        db.ref("users/" + myId).set({
+            username: username,
+            publicKey: nacl.util.encodeBase64(publicKey)
+        });
+    }
+
+    function connectPartner() {
+        partnerId = document.getElementById("partnerId").value.trim();
+        if(!partnerId) { alert("Enter partner ID"); return; }
+        listenMessages();
+    }
+
+    function sendMessage() {
+        const msg = document.getElementById("messageInput").value;
+        if(!msg) return;
+
+        // Fetch partner public key
+        db.ref("users/" + partnerId + "/publicKey").once("value").then(snapshot => {
+            const partnerPubKey = nacl.util.decodeBase64(snapshot.val());
+            const nonce = nacl.randomBytes(24);
+            const encrypted = nacl.box(nacl.util.decodeUTF8(msg), nonce, partnerPubKey, privateKey);
+            const msgData = {
+                sender: myId,
+                message: nacl.util.encodeBase64(encrypted),
+                nonce: nacl.util.encodeBase64(nonce)
+            };
+            db.ref("messages/" + partnerId).push(msgData);
+            document.getElementById("messageInput").value = "";
+        });
+    }
+
+    function listenMessages() {
+        db.ref("messages/" + myId).on("child_added", snapshot => {
+            const data = snapshot.val();
+            const decrypted = nacl.box.open(
+                nacl.util.decodeBase64(data.message),
+                nacl.util.decodeBase64(data.nonce),
+                nacl.util.decodeBase64(db.ref("users/" + data.sender + "/publicKey")),
+                privateKey
+            );
+            let msgText = decrypted ? nacl.util.encodeUTF8(decrypted) : "[Cannot decrypt]";
+            document.getElementById("chatBox").value += data.sender + ": " + msgText + "\n";
+        });
+    }
+
+</script>
+</body>
+</html>
